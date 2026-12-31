@@ -1,0 +1,107 @@
+name: Build Sunny Fit Desk APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate crisp PNG launcher icons
+        run: |
+          python3 - <<'PY'
+          import os
+          try:
+              from PIL import Image, ImageDraw
+          except ImportError:
+              import subprocess, sys
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "Pillow"])
+              from PIL import Image, ImageDraw
+
+          BG = (10, 10, 10, 255)
+          ACCENT = (255, 107, 0, 255)
+          WHITE = (255, 255, 255, 255)
+          RING_BG = (22, 22, 22, 255)
+
+          def make_icon(size, is_round=False):
+              scale = 4
+              s = size * scale
+              img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+              d = ImageDraw.Draw(img)
+              if is_round:
+                  d.ellipse([0, 0, s - 1, s - 1], fill=BG)
+                  d.ellipse([int(s * 0.06), int(s * 0.06), int(s * 0.94), int(s * 0.94)], fill=RING_BG, outline=ACCENT, width=max(2, int(s * 0.02)))
+              else:
+                  d.rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.22), fill=BG)
+                  d.rounded_rectangle([int(s * 0.05), int(s * 0.05), int(s * 0.95), int(s * 0.95)], radius=int(s * 0.19), fill=RING_BG, outline=ACCENT, width=max(2, int(s * 0.018)))
+
+              # Center bar
+              d.rounded_rectangle([int(s * 0.23), int(s * 0.46), int(s * 0.77), int(s * 0.54)], radius=int(s * 0.04), fill=ACCENT)
+              # Left outer & inner plates
+              d.rounded_rectangle([int(s * 0.18), int(s * 0.34), int(s * 0.28), int(s * 0.66)], radius=int(s * 0.03), fill=ACCENT)
+              d.rounded_rectangle([int(s * 0.28), int(s * 0.39), int(s * 0.34), int(s * 0.61)], radius=int(s * 0.02), fill=WHITE)
+              # Right outer & inner plates
+              d.rounded_rectangle([int(s * 0.72), int(s * 0.34), int(s * 0.82), int(s * 0.66)], radius=int(s * 0.03), fill=ACCENT)
+              d.rounded_rectangle([int(s * 0.66), int(s * 0.39), int(s * 0.72), int(s * 0.61)], radius=int(s * 0.02), fill=WHITE)
+
+              return img.resize((size, size), Image.LANCZOS)
+
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, px in densities.items():
+              out = os.path.join("app", "src", "main", "res", folder)
+              os.makedirs(out, exist_ok=True)
+              make_icon(px, False).save(os.path.join(out, "ic_launcher.png"))
+              make_icon(px, True).save(os.path.join(out, "ic_launcher_round.png"))
+          print("Icons generated successfully!")
+          PY
+
+      - name: Build Android APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Prepare APK filename
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Sunny-Fit-Desk.apk
+          ls -lh Sunny-Fit-Desk.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sunny-Fit-Desk-APK
+          path: Sunny-Fit-Desk.apk
+
+      - name: Publish GitHub Release with direct APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Sunny Fit Desk Android App v1.0.0
+          body: |
+            Installable Android APK for **Sunny Fit Desk**.
+            - Same features, design, and live Supabase database as the web app
+            - Supports WhatsApp reminders, Razorpay links, photo uploads, and receipt PDF printing
+          files: Sunny-Fit-Desk.apk
+          make_latest: 'true'
